@@ -54,7 +54,7 @@ def evaluate_prediction(
     remaining_predictions = []
 
     for prediction in prediction_history[track_id]:
-        if current_frame >= prediction["target_frame"]:
+        if current_frame == prediction["target_frame"]:
             error_x = (
                 prediction["predicted_x"] - current_x
             )
@@ -68,14 +68,36 @@ def evaluate_prediction(
                 "horizon": prediction["horizon"],
                 "error_px": error
             })
-        else:
+        elif current_frame < prediction["target_frame"]:
             remaining_predictions.append(prediction)
+            
+    prediction_history[track_id] = remaining_predictions    
 
+# Calculate the mean prediction error and sample count for each configured horizon.
 def calculate_prediction_metrics(prediction_results):
+    # Group prediction errors by horizon.
     horizon_errors = {}
 
-    # TODO: Aggregate completed errors by prediction horizon before using this helper.
-    prediction_history[track_id] = remaining_predictions
+    for track_id, results in prediction_results.items():
+        for result in results:
+            horizon = result["horizon"]
+            error = result["error_px"]
+
+            if horizon not in horizon_errors:
+                horizon_errors[horizon] = []
+
+            horizon_errors[horizon].append(error)
+
+    # Calculate the average error and sample count for each horizon.
+    metrics = {}
+
+    for horizon, errors in horizon_errors.items():
+        metrics[horizon] = {
+            "mean_error_px": float(np.mean(errors)),
+            "sample_count": len(errors)
+        }
+
+    return metrics
 
 # Select the model used for this run. The bundled nano model is configured for
 # testing with cars; replace it with the drone model for UAV detection.
@@ -89,8 +111,14 @@ if not cap.isOpened():
     print("Error: Could not open video.")
     exit()
 
+#get fps and check if it is valid
 fps = cap.get(cv.CAP_PROP_FPS)
-dt = 1 / fps  # Time between frames, used by the motion model.
+
+if not np.isfinite(fps) or fps <= 0:
+    cap.release()
+    raise ValueError("Invalid video FPS.")
+
+dt = 1 / fps
 
 # Per-track state. Every dictionary is keyed by the detector's persistent track ID.
 track_history = {}       # Recent observed center points, used to draw trajectories.
