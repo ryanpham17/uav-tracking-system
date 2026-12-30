@@ -419,3 +419,17 @@ while cap.isOpened():
 
 cap.release()
 cv.destroyAllWindows()
+
+prediction_metrics = calculate_prediction_metrics(prediction_results)
+
+print("\nPrediction Evaluation Results")
+
+if not prediction_metrics:
+    print("No predictions were evaluated.")
+else:
+    for horizon, data in sorted(prediction_metrics.items()):
+        print(
+            f"{horizon}s | "
+            f"Samples: {data['sample_count']} | "
+            f"Mean Error: {data['mean_error_px']:.2f} px"
+        )
