@@ -1,6 +1,7 @@
 import numpy as np
 import cv2 as cv
 from ultralytics import YOLO as yolo
+from motion import calculate_motion, classify_motion
 
 def create_kalman_filter(x, y, dt):
     kf = cv.KalmanFilter(4, 2)
@@ -92,8 +93,14 @@ def calculate_prediction_metrics(prediction_results):
     metrics = {}
 
     for horizon, errors in horizon_errors.items():
+        errors = np.asarray(errors, dtype=float)
+
         metrics[horizon] = {
             "mean_error_px": float(np.mean(errors)),
+            "median_error_px": float(np.median(errors)),
+            "rmse_px": float(np.sqrt(np.mean(errors**2))),
+            "p95_error_px": float(np.percentile(errors, 95)),
+            "max_error_px": float(np.max(errors)),
             "sample_count": len(errors)
         }
 
@@ -101,11 +108,11 @@ def calculate_prediction_metrics(prediction_results):
 
 # Select the model used for this run. The bundled nano model is configured for
 # testing with cars; replace it with the drone model for UAV detection.
-# model = yolo("models/drone-yolo26m.pt")
-model = yolo("models/yolo26n.pt")
+model = yolo("models/drone-yolo26m.pt")
+# model = yolo("models/yolo26n.pt")
 
 # Open the input video. A camera index such as 0 can be used instead of a file path.
-cap = cv.VideoCapture("videos/testroad.mp4") 
+cap = cv.VideoCapture("videos/test2.mp4") 
 
 if not cap.isOpened():
     print("Error: Could not open video.")
@@ -130,6 +137,7 @@ kalman_filters = {}      # Kalman filter that estimates position and velocity.
 predictions = {}         # Latest future positions, keyed by prediction horizon in seconds.
 prediction_history = {}  # Predictions waiting to be evaluated at their target frame.
 prediction_results = {}  # Position error recorded for completed predictions.
+last_filtered_velocity = {} # Most recent filtered velocity for each track, used to calculate motion.
 
 current_frame = 0
 max_missing_frames = 30  # Remove a track after this many consecutive missing frames.
@@ -178,7 +186,8 @@ while cap.isOpened():
                     dt
                 )
                 predictions[track_id] = {}
-                prediction_results[track_id] = []
+                if track_id not in prediction_results:
+                    prediction_results[track_id] = []
                 prediction_history[track_id] = []
 
             evaluate_prediction(
@@ -255,6 +264,22 @@ while cap.isOpened():
                         speed_history[track_id].pop(0)
 
                     smoothed_speed = np.mean(speed_history[track_id])
+
+                    motion_data = None
+
+                    if (
+                        track_id in last_filtered_velocity
+                        and frame_difference == 1
+                    ):
+                        motion_data = calculate_motion(
+                            last_filtered_velocity[track_id],
+                            (filtered_vx, filtered_vy),
+                            time_difference
+                        )
+                    
+                        motion_data["classification"] = classify_motion(
+                            motion_data
+                        )
 
                     # Store raw, filtered, and predicted motion data for downstream use.
                     telemetry[track_id] = {
@@ -420,16 +445,21 @@ while cap.isOpened():
 cap.release()
 cv.destroyAllWindows()
 
+#evaluate the prediction results after processing the entire video.
+#includes the mean error and sample count for each configured horizon.
 prediction_metrics = calculate_prediction_metrics(prediction_results)
 
 print("\nPrediction Evaluation Results")
+print("---------------------------------------")
 
 if not prediction_metrics:
     print("No predictions were evaluated.")
 else:
     for horizon, data in sorted(prediction_metrics.items()):
-        print(
-            f"{horizon}s | "
-            f"Samples: {data['sample_count']} | "
-            f"Mean Error: {data['mean_error_px']:.2f} px"
-        )
+        print(f"\nHorizon: {horizon}s")
+        print(f"Samples: {data['sample_count']}")
+        print(f"Mean Error: {data['mean_error_px']:.2f} px")
+        print(f"Median Error: {data['median_error_px']:.2f} px")
+        print(f"RMSE: {data['rmse_px']:.2f} px")
+        print(f"P95 Error: {data['p95_error_px']:.2f} px")
+        print(f"Max Error: {data['max_error_px']:.2f} px")
